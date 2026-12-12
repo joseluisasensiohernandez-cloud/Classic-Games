@@ -15,6 +15,14 @@
       "description": "Esquiva el tráfico por una carretera de tres carriles y adelanta para sumar puntos.",
       "idea": "carreras de coches vista cenital",
       "date": "2026-12-12"
+    },
+    {
+      "slug": "roboempuje-cuantico",
+      "title": "RoboEmpuje Cuántico",
+      "emoji": "🤖",
+      "description": "Empuja los núcleos de energía hasta los reactores antes de que se agote el tiempo en esta aventura retro.",
+      "idea": "empujar cajas hasta los objetivos en niveles cortos (tipo Sokoban)",
+      "date": "2026-12-13"
     }
   ]
 }

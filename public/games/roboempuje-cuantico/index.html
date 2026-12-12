@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RoboEmpuje Cuántico</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+    body {
+      background-color: #05050a;
+      color: #00ffcc;
+      font-family: 'Courier New', Courier, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #game-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      max-width: 600px;
+      max-height: 800px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background-color: #0a0a14;
+      box-shadow: 0 0 20px rgba(0, 255, 204, 0.2);
+    }
+  </style>
+</head>
+<body><a data-back href="../../" style="position:fixed;top:max(6px,env(safe-area-inset-top));left:8px;z-index:99;font:bold 11px monospace;color:#ffe14d;background:#000b;padding:5px 9px;border:1px solid #ffe14d;border-radius:8px;text-decoration:none;opacity:.75">← JUEGOS</a>
+
+<div id="game-container">
+  <canvas id="canvas" width="600" height="800"></canvas>
+</div>
+
+<script>
+(function() {
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+
+  // Sonido con Web Audio API
+  let audioCtx = null;
+
+  function initAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+  }
+
+  function playSound(type) {
+    if (!audioCtx) return;
+    try {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+
+      if (type === 'move') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(280, now);
+        osc.frequency.exponentialRampToValueAtTime(140, now + 0.05);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.linearRampToValueAtTime(0.01, now + 0.05);
+        osc.start(now);
+        osc.stop(now + 0.05);
+      } else if (type === 'push') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(120, now);
+        osc.frequency.exponentialRampToValueAtTime(60, now + 0.08);
+        gain.gain.setValueAtTime(0.15, now);
+        gain.gain.linearRampToValueAtTime(0.01, now + 0.08);
+        osc.start(now);
+        osc.stop(now + 0.08);
+      } else if (type === 'target') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(440, now);
+        osc.frequency.exponentialRampToValueAtTime(880, now + 0.12);
+        gain.gain.setValueAtTime(0.12, now);
+        gain.gain.linearRampToValueAtTime(0.01, now + 0.12);
+        osc.start(now);
+        osc.stop(now + 0.12);
+      } else if (type === 'win') {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(300, now);
+        osc.frequency.setValueAtTime(450, now + 0.08);
+        osc.frequency.setValueAtTime(600, now + 0.16);
+        gain.gain.setValueAtTime(0.1, now);
+        gain.gain.linearRampToValueAtTime(0.01, now + 0.3);
+        osc.start(now);
+        osc.stop(now + 0.3);
+      } else if (type === 'gameover') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(200, now);
+        osc.frequency.linearRampToValueAtTime(50, now + 0.4);
+        gain.gain.setValueAtTime(0.15, now);
+        gain.gain.linearRampToValueAtTime(0.01, now + 0.4);
+        osc.start(now);
+        osc.stop(now + 0.4);
+      }
+    } catch(e) {}
+  }
+
+  // Puntuaciones
+  let highScore = 0;
+  try {
+    highScore = parseInt(localStorage.getItem('roboempuje_highscore')) || 0;
+  } catch(e) {
+    highScore = 0;
+  }
+
+  function saveHighScore(score) {
+    if (score > highScore) {
+      highScore = score;
+      try {
+        localStorage.setItem('roboempuje_highscore', highScore.toString());
+      } catch(e) {}
+    }
+  }
+
+  // Niveles del Juego
+  const NIVELES = [
+    // Nivel 1
+    [
+      "WWWWWWW",
+      "W.....W",
+      "W.P.B.W",
+      "W...T.W",
+      "WWWWWWW"
+    ],
+    // Nivel 2
+    [
+      "WWWWWWW",
+      "W..T..W",
+      "W.B.B.W",
+      "W.T.P.W",
+      "WWWWWWW"
+    ],
+    // Nivel 3
+    [
+      "WWWWWWWW",
+      "W..P...W",
+      "W.B.B..W",
+      "W.T.T..W",
+      "WWWWWWWW"
+    ],
+    // Nivel 4
+    [
+      "WWWWWWWW",
+      "W.T..T.W",
+      "W.W.B.WW",
+      "W..B.P.W",
+      "WWWWWWWW"
+    ],
+    // Nivel 5
+    [
+      "WWWWWWWW",
+      "W.T.T.TW",
+      "W.B.B.BW",
+      "W...P..W",
+      "WWWWWWWW"
+    ],
+    // Nivel 6
+    [
+      "WWWWWWWWW",
+      "W...T...W",
+      "W.B.WB.TW",
+      "W.T.P.B.W",
+      "WWWWWWWWW"
+    ]
+  ];
+
+  // Estado del juego
+  let state = 'START'; // START, PLAYING, LEVEL_CLEAR, GAMEOVER
+  let levelIndex = 0;
+  let score = 0;
+  let timeRemaining = 60;
+  let movesCount = 0;
+
+  // Mapa actual
+  let mapWidth = 0;
+  let mapHeight = 0;
+  let grid = []; // 0: vacio, 1: pared, 2: diana
+  let player = { x: 0, y: 0 };
+  let boxes = []; // [{x, y}]
+
+  function loadLevel(idx) {
+    const rawMap = NIVELES[idx % NIVELES.length];
+    mapHeight = rawMap.length;
+    mapWidth = rawMap[0].length;
+    grid = [];
+    boxes = [];
+    timeRemaining = Math.max(25, 45 - Math.floor(idx / NIVELES.length) * 5);
+
+    for (let r = 0; r < mapHeight; r++) {
+      grid[r] = [];
+      for (let c = 0; c < mapWidth; c++) {
+        const char = rawMap[r][c];
+        if (char === 'W') grid[r][c] = 1;
+        else if (char === 'T') grid[r][c] = 2;
+        else grid[r][c] = 0;
+
+        if (char === 'P') {
+          player = { x: c, y: r };
+        } else if (char === 'B') {
+          boxes.push({ x: c, y: r });
+        }
+      }
+    }
+  }
+
+  function startNewGame() {
+    score = 0;
+    levelIndex = 0;
+    movesCount = 0;
+    loadLevel(levelIndex);
+    state = 'PLAYING';
+  }
+
+  // Lógica de Movimiento
+  function tryMove(dx, dy) {
+    if (state !== 'PLAYING') return;
+
+    const nx = player.x + dx;
+    const ny = player.y + dy;
+
+    // Fuera de límites o Pared
+    if (nx < 0 || nx >= mapWidth || ny < 0 || ny >= mapHeight) return;
+    if (grid[ny][nx] === 1) return;
+
+    // Buscar si hay caja
+    const boxIndex = boxes.findIndex(b => b.x === nx && b.y === ny);
+
+    if (boxIndex !== -1) {
+      // Intentar empujar la caja
+      const bnx = nx + dx;
+      const bny = ny + dy;
+
+      if (bnx < 0 || bnx >= mapWidth || bny < 0 || bny >= mapHeight) return;
+      if (grid[bny][bnx] === 1) return;
+      if (boxes.some(b => b.x === bnx && b.y === bny)) return;
+
+      // Mover caja
+      boxes[boxIndex].x = bnx;
+      boxes[boxIndex].y = bny;
+      player.x = nx;
+      player.y = ny;
+      movesCount++;
+
+      // Comprobar si entró a una meta
+      if (grid[bny][bnx] === 2) {
+        playSound('target');
+      } else {
+        playSound('push');
+      }
+      checkWinCondition();
+    } else {
+      // Mover jugador sin caja
+      player.x = nx;
+      player.y = ny;
+      movesCount++;
+      playSound('move');
+    }
+  }
+
+  function checkWinCondition() {
+    // Ver si todas las cajas están en objetivo
+    const allOnTarget = boxes.every(b => grid[b.y][b.x] === 2);
+    if (allOnTarget) {
+      const bonus = Math.floor(timeRemaining) * 10 + 100;
+      score += bonus;
+      saveHighScore(score);
+      playSound('win');
+      
+      levelIndex++;
+      state = 'LEVEL_CLEAR';
+      setTimeout(() => {
+        if (state === 'LEVEL_CLEAR') {
+          loadLevel(levelIndex);
+          state = 'PLAYING';
+        }
+      }, 1000);
+    }
+  }
+
+  // Controles del Teclado
+  window.addEventListener('keydown', (e) => {
+    initAudio();
+    if (state === 'START' || state === 'GAMEOVER') {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        startNewGame();
+      }
+      return;
+    }
+
+    if (state === 'PLAYING') {
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') tryMove(0, -1);
+      else if (e.code === 'ArrowDown' || e.code === 'KeyS') tryMove(0, 1);
+      else if (e.code === 'ArrowLeft' || e.code === 'KeyA') tryMove(-1, 0);
+      else if (e.code === 'ArrowRight' || e.code === 'KeyD') tryMove(1, 0);
+      else if (e.code === 'KeyR') loadLevel(levelIndex); // Reiniciar nivel
+    }
+  });
+
+  // Controles Táctiles y D-Pad
+  const buttons = [
+    { id: 'up', x: 300, y: 590, r: 40, label: '▲', dx: 0, dy: -1 },
+    { id: 'down', x: 300, y: 730, r: 40, label: '▼', dx: 0, dy: 1 },
+    { id: 'left', x: 210, y: 660, r: 40, label: '◄', dx: -1, dy: 0 },
+    { id: 'right', x: 390, y: 660, r: 40, label: '►', dx: 1, dy: 0 },
+    { id: 'reset', x: 520, y: 570, r: 30, label: 'R', dx: 0, dy: 0 }
+  ];
+
+  function handleTouch(e) {
+    initAudio();
+    e.preventDefault();
+
+    if (state === 'START' || state === 'GAMEOVER') {
+      startNewGame();
+      return;
+    }
+
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+
+    const touches = e.changedTouches || [e];
+
+    for (let i = 0; i < touches.length; i++) {
+      const touchX = (touches[i].clientX - rect.left) * scaleX;
+      const touchY = (touches[i].clientY - rect.top) * scaleY;
+
+      buttons.forEach(btn => {
+        const dist = Math.hypot(btn.x - touchX, btn.y - touchY);
+        if (dist <= btn.r) {
+          if (btn.id === 'reset') {
+            loadLevel(levelIndex);
+          } else {
+            tryMove(btn.dx, btn.dy);
+          }
+        }
+      });
+    }
+  }
+
+  canvas.addEventListener('touchstart', handleTouch, { passive: false });
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 0) handleTouch(e);
+  });
+
+  // Bucle Principal
+  let lastTime = performance.now();
+
+  function gameLoop(time) {
+    const dt = (time - lastTime) / 1000;
+    lastTime = time;
+
+    if (state === 'PLAYING') {
+      timeRemaining -= dt;
+      if (timeRemaining <= 0) {
+        timeRemaining = 0;
+        state = 'GAMEOVER';
+        playSound('gameover');
+        saveHighScore(score);
+      }
+    }
+
+    render();
+    requestAnimationFrame(gameLoop);
+  }
+
+  // Renderizado Gráfico Retro
+  function render() {
+    // Fondo principal
+    ctx.fillStyle = '#0a0a14';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Cabecera / Marcador
+    ctx.fillStyle = '#00ffcc';
+    ctx.font = 'bold 20px "Courier New", monospace';
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = '#00ffcc';
+
+    ctx.fillText(`NIVEL: ${levelIndex + 1}`, 20, 35);
+    ctx.fillText(`PUNTOS: ${score}`, 220, 35);
+    ctx.fillText(`RÉCORD: ${highScore}`, 420, 35);
+
+    // Barra de tiempo
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#1f2438';
+    ctx.fillRect(20, 50, 560, 10);
+    const timeWidth = Math.max(0, (timeRemaining / 45) * 560);
+    ctx.fillStyle = timeRemaining > 10 ? '#00ffcc' : '#ff0055';
+    ctx.fillRect(20, 50, Math.min(560, timeWidth), 10);
+
+    // Dibujar Tablero de Juego
+    if (state === 'PLAYING' || state === 'LEVEL_CLEAR') {
+      const areaWidth = 560;
+      const areaHeight = 460;
+      const startY = 80;
+
+      const cellSize = Math.min(Math.floor(areaWidth / mapWidth), Math.floor(areaHeight / mapHeight));
+      const offsetX = (canvas.width - cellSize * mapWidth) / 2;
+      const offsetY = startY + (areaHeight - cellSize * mapHeight) / 2;
+
+      // Dibujar Cuadrícula y Elementos
+      for (let r = 0; r < mapHeight; r++) {
+        for (let c = 0; c < mapWidth; c++) {
+          const x = offsetX + c * cellSize;
+          const y = offsetY + r * cellSize;
+
+          // Paredes y Suelo
+          if (grid[r][c] === 1) {
+            ctx.fillStyle = '#1e1b38';
+            ctx.fillRect(x, y, cellSize - 2, cellSize - 2);
+            ctx.strokeStyle = '#6241a1';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x + 2, y + 2, cellSize - 6, cellSize - 6);
+          } else {
+            ctx.fillStyle = '#111322';
+            ctx.fillRect(x, y, cellSize - 2, cellSize - 2);
+
+            // Diana / Reactores
+            if (grid[r][c] === 2) {
+              ctx.strokeStyle = '#ff00aa';
+              ctx.shadowColor = '#ff00aa';
+              ctx.shadowBlur = 10;
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.arc(x + cellSize / 2, y + cellSize / 2, cellSize * 0.25, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.shadowBlur = 0;
+            }
+          }
+        }
+      }
+
+      // Dibujar Cajas (Núcleos Cuánticos)
+      boxes.forEach(b => {
+        const x = offsetX + b.x * cellSize;
+        const y = offsetY + b.y * cellSize;
+        const isOnTarget = grid[b.y][b.x] === 2;
+
+        ctx.fillStyle = isOnTarget ? '#00ffcc' : '#ffaa00';
+        ctx.shadowColor = isOnTarget ? '#00ffcc' : '#ffaa00';
+        ctx.shadowBlur = isOnTarget ? 15 : 6;
+        ctx.fillRect(x + 4, y + 4, cellSize - 10, cellSize - 10);
+
+        // Detalle retro en la caja
+        ctx.strokeStyle = '#05050a';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 8, y + 8, cellSize - 18, cellSize - 18);
+        ctx.shadowBlur = 0;
+      });
+
+      // Dibujar Jugador (CiberBot)
+      const px = offsetX + player.x * cellSize;
+      const py = offsetY + player.y * cellSize;
+
+      ctx.fillStyle = '#33ffff';
+      ctx.shadowColor = '#33ffff';
+      ctx.shadowBlur = 12;
+      // Cuerpo
+      ctx.fillRect(px + 6, py + 6, cellSize - 14, cellSize - 14);
+      // Ojos de bot
+      ctx.fillStyle = '#05050a';
+      ctx.fillRect(px + 12, py + 12, 6, 6);
+      ctx.fillRect(px + cellSize - 18, py + 12, 6, 6);
+      ctx.shadowBlur = 0;
+
+      // Mensaje de Nivel Completado
+      if (state === 'LEVEL_CLEAR') {
+        ctx.fillStyle = '#00ffcc';
+        ctx.font = 'bold 30px "Courier New", monospace';
+        ctx.shadowColor = '#00ffcc';
+        ctx.shadowBlur = 15;
+        ctx.textAlign = 'center';
+        ctx.fillText('¡NIVEL COMPLETADO!', canvas.width / 2, 300);
+        ctx.textAlign = 'left';
+        ctx.shadowBlur = 0;
+      }
+    }
+
+    // Dibujar Controles Táctiles (D-Pad)
+    drawControls();
+
+    // Pantalla de Inicio
+    if (state === 'START') {
+      ctx.fillStyle = 'rgba(10, 10, 20, 0.92)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.textAlign = 'center';
+      ctx.shadowBlur = 15;
+      ctx.shadowColor = '#00ffcc';
+
+      ctx.fillStyle = '#00ffcc';
+      ctx.font = 'bold 36px "Courier New", monospace';
+      ctx.fillText('ROBOEMPUJE', canvas.width / 2, 180);
+
+      ctx.fillStyle = '#ffaa00';
+      ctx.font = 'bold 22px "Courier New", monospace';
+      ctx.fillText('CUÁNTICO', canvas.width / 2, 225);
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '16px "Courier New", monospace';
+      ctx.fillText('Empuja los núcleos de energía hacia', canvas.width / 2, 310);
+      ctx.fillText('los reactores antes de agotar el tiempo.', canvas.width / 2, 335);
+
+      ctx.fillStyle = '#00ffcc';
+      ctx.fillText('Teclas: Flechas / WASD / Botones táctiles', canvas.width / 2, 400);
+
+      ctx.shadowBlur = 10;
+      ctx.shadowColor = '#ff00aa';
+      ctx.fillStyle = '#ff00aa';
+      ctx.font = 'bold 20px "Courier New", monospace';
+      ctx.fillText('PULSA ENTER O TOCA PARA EMPEZAR', canvas.width / 2, 490);
+
+      ctx.textAlign = 'left';
+      ctx.shadowBlur = 0;
+    }
+
+    // Pantalla de Game Over
+    if (state === 'GAMEOVER') {
+      ctx.fillStyle = 'rgba(15, 5, 15, 0.9)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.textAlign = 'center';
+      ctx.shadowBlur = 15;
+      ctx.shadowColor = '#ff0055';
+      ctx.fillStyle = '#ff0055';
+      ctx.font = 'bold 40px "Courier New", monospace';
+      ctx.fillText('¡FIN DE PARTIDA!', canvas.width / 2, 220);
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '20px "Courier New", monospace';
+      ctx.fillText(`Puntuación final: ${score}`, canvas.width / 2, 300);
+      ctx.fillText(`Máximo récord: ${highScore}`, canvas.width / 2, 340);
+
+      ctx.shadowBlur = 10;
+      ctx.shadowColor = '#00ffcc';
+      ctx.fillStyle = '#00ffcc';
+      ctx.font = 'bold 18px "Courier New", monospace';
+      ctx.fillText('PULSA ESPACIO / TOCA PARA REINICIAR', canvas.width / 2, 440);
+
+      ctx.textAlign = 'left';
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  function drawControls() {
+    ctx.strokeStyle = '#00ffcc';
+    ctx.lineWidth = 2;
+
+    buttons.forEach(btn => {
+      ctx.shadowBlur = 6;
+      ctx.shadowColor = '#00ffcc';
+      ctx.fillStyle = 'rgba(0, 255, 204, 0.1)';
+      ctx.beginPath();
+      ctx.arc(btn.x, btn.y, btn.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#00ffcc';
+      ctx.font = 'bold 22px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(btn.label, btn.x, btn.y);
+    });
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  // Cargar primer nivel internamente
+  loadLevel(0);
+
+  // Iniciar Loop
+  requestAnimationFrame(gameLoop);
+})();
+</script>
+</body>
+</html>

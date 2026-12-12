@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pánico en las Tuberías</title>
+<meta name="claude:search" content="Juego arcade retro de plataformas de una sola pantalla al estilo de los clásicos de 8 bits. Controlas a un fontanero, golpeas las plataformas desde abajo para aturdir a los bichos que salen de las tuberías y los eliminas tocándolos. Funciona con teclado y con botones táctiles en el móvil. Parecido a Mario Bros arcade.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#0b0b1a;--fg:#ffe14d}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:"Courier New",monospace;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+canvas{image-rendering:pixelated;background:#000;border:2px solid #3a3aff;box-shadow:0 0 24px #3a3aff66;max-width:100%}
+#pad{display:none;width:100%;max-width:520px;justify-content:space-between;align-items:center;padding:0 14px;box-sizing:border-box}
+#pad .g{display:flex;gap:12px}
+#pad button{font:bold 22px "Courier New",monospace;color:var(--fg);background:#1a1a3a;border:2px solid var(--fg);border-radius:14px;width:72px;height:64px;touch-action:none}
+#pad button.j{width:120px;background:#3a1a1a;border-color:#ff6a4d;color:#ff9a7d}
+#pad button:active{filter:brightness(1.6)}
+@media (pointer:coarse){#pad{display:flex}}
+</style>
+</head>
+<body><a data-back href="../../" style="position:fixed;top:max(6px,env(safe-area-inset-top));left:8px;z-index:99;font:bold 11px monospace;color:#ffe14d;background:#000b;padding:5px 9px;border:1px solid #ffe14d;border-radius:8px;text-decoration:none;opacity:.75">← JUEGOS</a>
+<canvas id="c" aria-label="Juego Pánico en las Tuberías"></canvas>
+<div id="pad">
+  <div class="g"><button data-k="L">◀</button><button data-k="R">▶</button></div>
+  <button data-k="J" class="j">SALTO</button>
+</div>
+<script>
+/* ===== Pánico en las Tuberías: arcade de plataformas de una pantalla ===== */
+const $=id=>document.getElementById(id);
+const W=320,H=240,cv=$('c'),g=cv.getContext('2d');cv.width=W;cv.height=H;
+
+/* ---- Sonido (Web Audio) ---- */
+let ac;
+function snd(f,d,t='square',to=f,v=.08){
+  try{
+    ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+    if(ac.state==='suspended')ac.resume();
+    const o=ac.createOscillator(),a=ac.createGain(),n=ac.currentTime;
+    o.type=t;o.frequency.setValueAtTime(f,n);o.frequency.exponentialRampToValueAtTime(Math.max(1,to),n+d);
+    a.gain.setValueAtTime(v,n);a.gain.exponentialRampToValueAtTime(.001,n+d);
+    o.connect(a);a.connect(ac.destination);o.start();o.stop(n+d);
+  }catch(e){}
+}
+
+/* ---- Entrada: teclado y táctil ---- */
+const K={},T={};let jl=false;
+addEventListener('keydown',e=>{
+  K[e.code]=1;
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
+  if(e.code==='Enter'||e.code==='Space')act();
+});
+addEventListener('keyup',e=>K[e.code]=0);
+document.querySelectorAll('#pad button').forEach(b=>{
+  const k=b.dataset.k;
+  b.addEventListener('pointerdown',e=>{e.preventDefault();T[k]=1;act()});
+  ['pointerup','pointercancel','pointerleave'].forEach(n=>b.addEventListener(n,e=>{e.preventDefault();T[k]=0}));
+  b.addEventListener('contextmenu',e=>e.preventDefault());
+});
+cv.addEventListener('pointerdown',act);
+
+/* ---- Escenario: [x, y, ancho, alto]. El primero es el suelo ---- */
+const S=[[0,224,320,16],[0,170,120,8],[200,170,120,8],[60,116,200,8],[0,62,110,8],[210,62,110,8]];
+
+/* ---- Sprites en píxeles ---- */
+const PL=["....oooo....","...oooooooo.","...sssskss..","..sssssssss.","...mmmmmm...","....ssss....",
+"..bbtbbtbb..",".sbbbbbbbbs.",".sbbbbbbbbs.","..bbbbbbbb..","..bbb..bbb..","..bbb..bbb.."];
+const SH=[".kkkk..kkkk.","kkkk....kkkk"];
+const EN=["...gggggg...","..gggggggg..",".ggwwggwwgg.",".ggwkggwkgg.","gggggggggggg","gggggggggggg",
+".gg.gggg.gg.","kk........kk"];
+const PP={o:'#ff8a1c',s:'#ffcc99',k:'#3a1d08',m:'#4a2a10',b:'#1fb5c8',t:'#ffe14d'};
+function spr(rows,pal,x,y,fx,fy){
+  const h=rows.length;
+  for(let r=0;r<h;r++){const row=rows[r];
+    for(let c=0;c<row.length;c++){const ch=row[c];if(ch==='.')continue;
+      g.fillStyle=pal[ch];
+      g.fillRect(Math.round(x+(fx?row.length-1-c:c)),Math.round(y+(fy?h-1-r:r)),1,1);
+    }}
+}
+
+/* ---- Estado ---- */
+let st='title',sc=0,hi=0,lives=3,lvl=1,p=newP(),en=[],wave={n:0,cd:0},banner=0,fr=0,side=0,overAt=0;
+try{hi=+localStorage.getItem('pp_hi')||0}catch(e){}
+function newP(){return{x:154,y:211,w:12,h:13,vx:0,vy:0,on:true,f:1,inv:120,bump:null}}
+function initWave(){wave={n:Math.min(3+lvl*2,12),cd:80}}
+function start(){sc=0;lives=3;lvl=1;en=[];p=newP();initWave();banner=110;jl=true;st='play';snd(400,.25,'square',900)}
+function act(){if(st==='title'||(st==='over'&&fr-overAt>40))start()}
+
+/* ---- Física compartida (jugador y enemigos) ---- */
+const hit=(o,s)=>o.x<s[0]+s[2]&&o.x+o.w>s[0]&&o.y<s[1]+s[3]&&o.y+o.h>s[1];
+function mv(o){
+  o.bump=null;o.wall=false;
+  o.x+=o.vx;
+  for(const s of S)if(hit(o,s)){if(o.vx>0)o.x=s[0]-o.w;else if(o.vx<0)o.x=s[0]+s[2];o.wall=true}
+  o.on=false;o.y+=o.vy;
+  for(const s of S)if(hit(o,s)){
+    if(o.vy>0){o.y=s[1]-o.h;o.on=true;o.vy=0}
+    else if(o.vy<0){o.y=s[1]+s[3];o.vy=0;o.bump=s}
+  }
+  if(o.x>W)o.x=-o.w;else if(o.x<-o.w)o.x=W; // el escenario es circular
+}
+function place(e,s){e.x=s?274:34;e.dir=s?-1:1;e.y=24;e.vy=0}
+function spawn(){
+  side^=1;
+  const e={x:0,y:0,w:12,h:8,vx:0,vy:0,s:'walk',t:0,ang:0,dir:1,on:false,sp:Math.min(.4+lvl*.07,1)};
+  place(e,side);en.push(e);snd(200,.12,'triangle',120);
+}
+
+/* ---- Golpe desde abajo: aturde (o despierta) a los enemigos de esa plataforma ---- */
+function bumpAt(s){
+  snd(120,.1,'square',60,.12);
+  const cx=p.x+p.w/2;
+  for(const e of en){
+    if(e.s==='dead'||!e.on)continue;
+    if(Math.abs(e.y+e.h-s[1])<2&&e.x+e.w>s[0]&&e.x<s[0]+s[2]&&Math.abs(e.x+e.w/2-cx)<20){
+      if(e.s==='stun'){e.s='walk';e.t=0}else{e.s='stun';e.t=Math.max(200,450-lvl*20)}
+      e.vy=-2.6;e.on=false;sc+=10;snd(500,.15,'triangle',200);
+    }
+  }
+}
+function die(){
+  lives--;snd(400,.7,'sawtooth',40,.1);
+  if(lives<=0){
+    st='over';overAt=fr;
+    if(sc>hi){hi=sc;try{localStorage.setItem('pp_hi',hi)}catch(e){}}
+    setTimeout(()=>snd(300,.9,'square',50,.1),250);
+  }else{p=newP();p.inv=150}
+}
+
+/* ---- Lógica por fotograma (60 Hz) ---- */
+function step(){
+  fr++;if(st!=='play')return;
+  if(banner>0)banner--;
+  // Jugador
+  const L=K.ArrowLeft||K.KeyA||T.L,R=K.ArrowRight||K.KeyD||T.R,J=K.Space||K.ArrowUp||K.KeyW||T.J;
+  if(L&&!R){p.vx=Math.max(p.vx-.25,-1.6);p.f=-1}
+  else if(R&&!L){p.vx=Math.min(p.vx+.25,1.6);p.f=1}
+  else p.vx*=p.on?.8:.97;
+  if(J&&!jl&&p.on){p.vy=-5.5;p.on=false;snd(300,.18,'square',720)}
+  jl=!!J;
+  p.vy=Math.min(p.vy+.24,6);
+  mv(p);if(p.bump)bumpAt(p.bump);
+  if(p.inv>0)p.inv--;
+  // Enemigos
+  for(const e of en){
+    if(e.s==='dead'){e.vy+=.24;e.x+=e.vx;e.y+=e.vy;continue}
+    if(e.s==='stun'){e.vx=0;if(--e.t<=0){e.s='walk';e.ang=1;e.dir=Math.random()<.5?-1:1}}
+    else e.vx=e.dir*e.sp*(e.ang?1.5:1);
+    e.vy=Math.min(e.vy+.24,6);mv(e);
+    if(e.wall&&e.s==='walk')e.dir*=-1;
+    // Tubería inferior: reaparece por arriba
+    if(e.s==='walk'&&e.on&&e.y+e.h>=224&&((e.x<22&&e.dir<0)||(e.x+e.w>298&&e.dir>0))){place(e,e.x<150?0:1);snd(160,.1,'triangle',300)}
+    // Contacto con el jugador
+    if(p.x+2<e.x+e.w&&p.x+p.w-2>e.x&&p.y+2<e.y+e.h&&p.y+p.h>e.y){
+      if(e.s==='stun'){e.s='dead';e.vy=-3;e.vx=p.x<e.x?1.3:-1.3;sc+=200;snd(700,.25,'square',1400)}
+      else if(e.s==='walk'&&p.inv<=0&&st==='play'){die();break}
+    }
+  }
+  en=en.filter(e=>e.y<H+30);
+  // Oleadas y niveles
+  const live=en.filter(e=>e.s!=='dead').length;
+  if(wave.n>0){
+    if(live<Math.min(2+Math.ceil(lvl/2),5)&&--wave.cd<=0){spawn();wave.n--;wave.cd=Math.max(70,170-lvl*10)}
+  }else if(live===0&&banner<=0){
+    lvl++;sc+=500;initWave();banner=120;snd(500,.4,'triangle',1200);
+  }
+}
+
+/* ---- Dibujo ---- */
+function pipe(x,y,w,h){
+  g.fillStyle='#1f9e3a';g.fillRect(x,y,w,h);
+  g.fillStyle='#6df08a';g.fillRect(x,y+2,w,2);
+  g.fillStyle='#0d5a20';g.fillRect(x,y+h-2,w,2);
+}
+function txt(s,x,y,size,col,al){g.font='bold '+size+'px "Courier New",monospace';g.textAlign=al||'center';g.fillStyle=col;g.fillText(s,x,y)}
+function draw(){
+  g.fillStyle='#05051a';g.fillRect(0,0,W,H);
+  for(let i=0;i<30;i++){g.fillStyle='#2a2a5a';g.fillRect((i*97)%W,(i*53)%200,1,1)}
+  // Plataformas de ladrillo
+  for(const s of S){
+    g.fillStyle='#b8431b';g.fillRect(s[0],s[1],s[2],s[3]);
+    g.fillStyle='#ff9a5a';g.fillRect(s[0],s[1],s[2],2);
+    g.fillStyle='#6e2410';g.fillRect(s[0],s[1]+s[3]/2,s[2],1);
+    for(let x=s[0];x<s[0]+s[2];x+=16)g.fillRect(x,s[1]+2,1,s[3]/2-2);
+  }
+  // Tuberías
+  pipe(0,24,26,12);pipe(26,22,6,16);pipe(294,24,26,12);pipe(288,22,6,16);
+  pipe(0,208,22,16);pipe(22,206,4,20);pipe(298,208,22,16);pipe(294,206,4,20);
+  // Enemigos
+  for(const e of en){
+    const c=e.s==='stun'?'#4a8cff':e.ang?'#ff4040':'#3ddc3d';
+    const pal={g:c,w:'#fff',k:'#111'};
+    const wob=e.s==='walk'&&(fr>>3&1)?1:0;
+    spr(EN,pal,e.x,e.y+(wob?0:0),e.dir<0,e.s==='stun'||e.s==='dead');
+    if(e.s==='stun'&&e.t<90&&(fr>>2&1)){g.fillStyle='#fff';g.fillRect(e.x+5,e.y-3,2,2)}
+  }
+  // Jugador
+  if(st!=='over'&&!(p.inv>0&&(fr>>2&1))){
+    const air=!p.on,mov=Math.abs(p.vx)>.3;
+    spr(PL.concat([SH[air||(mov&&(fr>>3&1))?1:0]]),PP,p.x,p.y,p.f<0);
+  }
+  // HUD
+  txt('PTS '+String(sc).padStart(6,'0'),8,10,8,'#fff','left');
+  txt('NV '+lvl,160,10,8,'#6df08a');
+  txt('♥'.repeat(Math.max(0,lives)),312,10,8,'#ff4d6d','right');
+  txt('REC '+String(hi).padStart(6,'0'),8,19,7,'#8888cc','left');
+  if(st==='play'&&banner>0)txt('NIVEL '+lvl,160,100,16,'#ffe14d');
+  const blink=(fr>>5&1);
+  if(st==='title'){
+    g.fillStyle='rgba(5,5,26,.82)';g.fillRect(20,40,280,170);
+    txt('PÁNICO EN LAS',160,68,16,'#ffe14d');txt('TUBERÍAS',160,88,16,'#ff8a1c');
+    spr(PL.concat([SH[0]]),PP,110,100,false);spr(EN,{g:'#3ddc3d',w:'#fff',k:'#111'},198,105,true);
+    txt('← → MOVER    ESPACIO SALTAR',160,132,8,'#fff');
+    txt('Golpea el suelo desde abajo para aturdir',160,148,8,'#9ad');
+    txt('a los bichos y luego tócalos.',160,159,8,'#9ad');
+    txt('¡Si te tocan despiertos, pierdes una vida!',160,170,8,'#ff8888');
+    if(blink)txt('PULSA ENTER O TOCA PARA JUGAR',160,198,8,'#6df08a');
+  }
+  if(st==='over'){
+    g.fillStyle='rgba(5,5,26,.8)';g.fillRect(50,70,220,100);
+    txt('GAME OVER',160,102,18,'#ff4040');
+    txt('PUNTOS '+sc+(sc>=hi&&sc>0?'  ¡RÉCORD!':''),160,124,8,'#fff');
+    if(blink&&fr-overAt>40)txt('ENTER O TOCA PARA REINTENTAR',160,150,8,'#6df08a');
+  }
+}
+
+/* ---- Bucle principal con paso fijo ---- */
+let last=0,acc=0;
+function loop(t){
+  acc+=Math.min(100,t-last);last=t;
+  while(acc>=16.67){step();acc-=16.67}
+  draw();requestAnimationFrame(loop);
+}
+/* ---- Escalado responsive manteniendo proporción ---- */
+function fit(){
+  if('ontouchstart' in window)$('pad').style.display='flex';
+  const pd=$('pad'),ph=pd.offsetHeight?pd.offsetHeight+10:0;
+  const s=Math.max(.5,Math.min((innerWidth-12)/W,(innerHeight-ph-34)/H));
+  cv.style.width=(W*s)+'px';cv.style.height=(H*s)+'px';
+}
+addEventListener('resize',fit);fit();
+requestAnimationFrame(t=>{last=t;loop(t)});
+</script>
+</body>
+</html>

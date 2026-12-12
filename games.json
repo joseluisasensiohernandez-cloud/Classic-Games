@@ -1,0 +1,20 @@
+{
+  "games": [
+    {
+      "slug": "panico-tuberias",
+      "title": "Pánico en las Tuberías",
+      "emoji": "🔧",
+      "description": "Golpea las plataformas desde abajo, aturde a los bichos y elimínalos antes de que te alcancen.",
+      "idea": "plataformas de una pantalla",
+      "date": "2026-12-12"
+    },
+    {
+      "slug": "turbo-ruta",
+      "title": "Turbo Ruta",
+      "emoji": "🏎️",
+      "description": "Esquiva el tráfico por una carretera de tres carriles y adelanta para sumar puntos.",
+      "idea": "carreras de coches vista cenital",
+      "date": "2026-12-12"
+    }
+  ]
+}

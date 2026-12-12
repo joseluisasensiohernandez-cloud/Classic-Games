@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Turbo Ruta</title>
+<meta name="claude:search" content="Juego arcade retro de carreras de coches con vista desde arriba y scroll vertical. Conduces por una carretera de tres carriles esquivando el tráfico, aceleras y frenas, y la dificultad sube con la distancia. Funciona con teclado y con botones táctiles en el móvil. Parecido a Road Fighter o Traffic Racer.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#0b0b1a;--fg:#ffe14d}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:"Courier New",monospace;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+canvas{image-rendering:pixelated;background:#000;border:2px solid #3a3aff;box-shadow:0 0 24px #3a3aff66}
+#pad{display:none;width:100%;max-width:520px;justify-content:space-between;align-items:center;padding:0 14px;box-sizing:border-box}
+#pad .g{display:flex;gap:12px}
+#pad button{font:bold 22px "Courier New",monospace;color:var(--fg);background:#1a1a3a;border:2px solid var(--fg);border-radius:14px;width:68px;height:60px;touch-action:none}
+#pad button.u{border-color:#6df08a;color:#6df08a}
+#pad button.d{border-color:#ff6a4d;color:#ff9a7d}
+#pad button:active{filter:brightness(1.6)}
+@media (pointer:coarse){#pad{display:flex}}
+</style>
+</head>
+<body><a data-back href="../../" style="position:fixed;top:max(6px,env(safe-area-inset-top));left:8px;z-index:99;font:bold 11px monospace;color:#ffe14d;background:#000b;padding:5px 9px;border:1px solid #ffe14d;border-radius:8px;text-decoration:none;opacity:.75">← JUEGOS</a>
+<canvas id="c" aria-label="Juego Turbo Ruta"></canvas>
+<div id="pad">
+  <div class="g"><button data-k="L">◀</button><button data-k="R">▶</button></div>
+  <div class="g"><button data-k="D" class="d">▼</button><button data-k="U" class="u">▲</button></div>
+</div>
+<script>
+/* ===== Turbo Ruta: carreras arcade con vista cenital ===== */
+const $=id=>document.getElementById(id);
+const W=240,H=320,RL=40,RR=200,LW=(RR-RL)/3,PY=266; // carretera de 3 carriles, y fija del jugador
+const cv=$('c'),g=cv.getContext('2d');cv.width=W;cv.height=H;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+/* ---- Sonido (Web Audio) ---- */
+let ac,eng=null;
+function AC(){ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();return ac}
+function snd(f,d,t='square',to=f,v=.08){
+  try{const a=AC(),o=a.createOscillator(),G=a.createGain(),n=a.currentTime;
+    o.type=t;o.frequency.setValueAtTime(f,n);o.frequency.exponentialRampToValueAtTime(Math.max(1,to),n+d);
+    G.gain.setValueAtTime(v,n);G.gain.exponentialRampToValueAtTime(.001,n+d);
+    o.connect(G);G.connect(a.destination);o.start();o.stop(n+d);}catch(e){}
+}
+function engOn(){try{const a=AC();if(eng)return;const o=a.createOscillator(),G=a.createGain();
+  o.type='sawtooth';G.gain.value=.02;o.connect(G);G.connect(a.destination);o.start();eng=o}catch(e){}}
+function engOff(){try{eng&&eng.stop()}catch(e){}eng=null}
+document.addEventListener('visibilitychange',()=>{try{document.hidden?ac&&ac.suspend():ac&&ac.resume()}catch(e){}});
+
+/* ---- Entrada: teclado y táctil ---- */
+const K={},T={};
+addEventListener('keydown',e=>{
+  K[e.code]=1;
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
+  if(e.code==='Enter'||e.code==='Space')act();
+});
+addEventListener('keyup',e=>K[e.code]=0);
+document.querySelectorAll('#pad button').forEach(b=>{
+  const k=b.dataset.k;
+  b.addEventListener('pointerdown',e=>{e.preventDefault();T[k]=1;act()});
+  ['pointerup','pointercancel','pointerleave'].forEach(n=>b.addEventListener(n,e=>{e.preventDefault();T[k]=0}));
+  b.addEventListener('contextmenu',e=>e.preventDefault());
+});
+cv.addEventListener('pointerdown',act);
+
+/* ---- Estado del juego ---- */
+let st='title',sc=0,hi=0,lives=3,lvl=1,dist=0,speed=4,px=110,pvx=0,rivals=[],spAcc=0,scroll=0,inv=0,shake=0,banner=0,fr=0,overAt=0;
+try{hi=+localStorage.getItem('tr_hi')||0}catch(e){}
+const COLS=['#2a7fff','#ffd400','#a64dff','#ff8a1c','#22d3a0','#dddddd'];
+const TREES=[[12,40],[26,150],[14,250],[222,90],[214,200],[228,290]];
+
+function start(){sc=0;lives=3;lvl=1;dist=0;speed=4;px=110;pvx=0;rivals=[];spAcc=0;inv=0;shake=0;banner=90;st='play';engOn();snd(400,.25,'square',900)}
+function act(){if(st==='title'||(st==='over'&&fr-overAt>40))start()}
+
+function trySpawn(){
+  const lane=(Math.random()*3)|0;
+  if(rivals.some(r=>r.lane===lane&&r.y<90))return;      // carril ocupado
+  if(rivals.filter(r=>r.y<120).length>=2)return;         // nunca bloquear los 3 carriles
+  rivals.push({lane,x:RL+LW*lane+LW/2-10+(Math.random()-.5)*10,y:-40,
+    rv:Math.min(1.5+Math.random()*1.5+lvl*.05,3.2),col:COLS[(Math.random()*COLS.length)|0],pass:false,dead:false});
+}
+function crash(r){
+  r.dead=true;lives--;speed=3.5;inv=120;shake=20;snd(160,.5,'sawtooth',30,.15);
+  if(lives<=0){
+    st='over';overAt=fr;engOff();
+    if(sc>hi){hi=Math.floor(sc);try{localStorage.setItem('tr_hi',hi)}catch(e){}}
+    setTimeout(()=>snd(330,1,'square',40,.1),300);
+  }
+}
+
+/* ---- Lógica por fotograma (60 Hz) ---- */
+function step(){
+  fr++;if(st!=='play')return;
+  const L=K.ArrowLeft||K.KeyA||T.L,R=K.ArrowRight||K.KeyD||T.R,U=K.ArrowUp||K.KeyW||T.U,D=K.ArrowDown||K.KeyS||T.D;
+  const maxS=Math.min(8+lvl*.8,14);
+  if(U)speed+=.07;else if(D)speed-=.2;else speed+=(5-speed)*.02;
+  speed=clamp(speed,3.5,maxS);
+  const tgt=((R?1:0)-(L?1:0))*2.6;pvx+=(tgt-pvx)*.25;
+  px=clamp(px+pvx,RL+3,RR-23);
+  scroll+=speed;dist+=speed;sc+=speed*.05;
+  const nl=1+Math.floor(dist/2500);if(nl!==lvl){lvl=nl;banner=90;snd(500,.35,'triangle',1200)}
+  if(banner>0)banner--;if(inv>0)inv--;if(shake>0)shake--;
+  spAcc+=speed;
+  if(spAcc>Math.max(110,260-lvl*18)){spAcc=Math.random()*40;trySpawn()}
+  for(const r of rivals){
+    r.y+=speed-r.rv;
+    if(!r.pass&&r.y>PY+34){r.pass=true;sc+=10;snd(900,.06,'square',1200,.04)}   // adelantamiento
+    if(inv<=0&&!r.dead&&px+2<r.x+18&&px+18>r.x+2&&PY+3<r.y+32&&PY+32>r.y+2){crash(r);if(st!=='play')break}
+  }
+  rivals=rivals.filter(r=>!r.dead&&r.y<H+40);
+  if(eng)try{eng.frequency.setTargetAtTime(40+speed*12,ac.currentTime,.05)}catch(e){}
+}
+
+/* ---- Dibujo ---- */
+function car(x,y,c,stripe){ // coche de 20x34 mirando hacia arriba
+  g.fillStyle='#000';
+  g.fillRect(x-2,y+5,3,9);g.fillRect(x+19,y+5,3,9);g.fillRect(x-2,y+22,3,9);g.fillRect(x+19,y+22,3,9);
+  g.fillStyle=c;g.fillRect(x,y,20,34);g.fillRect(x+2,y-2,16,2);
+  if(stripe){g.fillStyle=stripe;g.fillRect(x+8,y-2,4,36)}
+  g.fillStyle='#8ee8ff';g.fillRect(x+3,y+9,14,7);
+  g.fillStyle='#223';g.fillRect(x+3,y+22,14,5);
+  g.fillStyle='#ffe14d';g.fillRect(x+1,y,4,2);g.fillRect(x+15,y,4,2);
+  g.fillStyle='#f33';g.fillRect(x+1,y+32,4,2);g.fillRect(x+15,y+32,4,2);
+}
+function txt(s,x,y,size,col,al){g.font='bold '+size+'px "Courier New",monospace';g.textAlign=al||'center';g.fillStyle=col;g.fillText(s,x,y)}
+function draw(){
+  g.save();
+  if(shake>0)g.translate((Math.random()-.5)*6,(Math.random()-.5)*6);
+  // Hierba con franjas que se desplazan
+  g.fillStyle='#1f8a2f';g.fillRect(-10,-10,W+20,H+20);
+  g.fillStyle='#1a7a29';
+  for(let y=-64+(scroll%64);y<H;y+=64){g.fillRect(0,y,RL,32);g.fillRect(RR,y,W-RR,32)}
+  // Árboles al borde
+  for(const t of TREES){const y=((t[1]+scroll)%360)-20;
+    g.fillStyle='#0d4f1a';g.beginPath();g.arc(t[0],y,11,0,7);g.fill();
+    g.fillStyle='#2cb34a';g.beginPath();g.arc(t[0]-2,y-2,7,0,7);g.fill()}
+  // Asfalto y pianos rojiblancos
+  g.fillStyle='#3a3a42';g.fillRect(RL,0,RR-RL,H);
+  const o=scroll%32;
+  for(let y=-32+o,i=0;y<H;y+=16,i++){g.fillStyle=i%2?'#fff':'#e33';g.fillRect(RL-6,y,6,16);g.fillRect(RR,y,6,16)}
+  // Líneas discontinuas de carril
+  g.fillStyle='#f4f4f4';
+  for(let y=-40+(scroll%40);y<H;y+=40){g.fillRect(RL+LW-1,y,3,20);g.fillRect(RL+2*LW-1,y,3,20)}
+  // Rivales y jugador
+  for(const r of rivals)car(r.x,r.y,r.col);
+  if(st!=='over'&&!(inv>0&&(fr>>2&1)))car(px,PY,'#e8202a','#fff');
+  g.restore();
+  // HUD
+  txt('PTS '+String(Math.floor(sc)).padStart(6,'0'),6,12,9,'#fff','left');
+  txt('♥'.repeat(Math.max(0,lives)),W-6,12,10,'#ff4d6d','right');
+  txt('REC '+String(hi).padStart(6,'0'),6,23,7,'#9aa','left');
+  txt(Math.round(speed*18)+' KM/H',W-6,24,8,'#ffe14d','right');
+  txt('NV '+lvl,W/2,12,9,'#6df08a');
+  if(st==='play'&&banner>0)txt('NIVEL '+lvl,W/2,130,16,'#ffe14d');
+  const bl=(fr>>5&1);
+  if(st==='title'){
+    g.fillStyle='rgba(5,5,26,.85)';g.fillRect(14,50,212,220);
+    txt('TURBO',W/2,86,24,'#ffe14d');txt('RUTA',W/2,112,24,'#e8202a');
+    car(110,128,'#e8202a','#fff');
+    txt('← → MOVERTE',W/2,186,9,'#fff');txt('↑ ACELERAR   ↓ FRENAR',W/2,200,9,'#fff');
+    txt('Esquiva el tráfico y adelanta',W/2,220,8,'#9ad');
+    txt('para sumar puntos. ¡Más rápido,',W/2,231,8,'#9ad');txt('más puntos, más peligro!',W/2,242,8,'#9ad');
+    if(bl)txt('ENTER O TOCA PARA JUGAR',W/2,260,8,'#6df08a');
+  }
+  if(st==='over'){
+    g.fillStyle='rgba(5,5,26,.85)';g.fillRect(24,100,192,110);
+    txt('GAME OVER',W/2,134,20,'#ff4040');
+    txt('PUNTOS '+Math.floor(sc)+(Math.floor(sc)>=hi&&sc>0?'  ¡RÉCORD!':''),W/2,158,9,'#fff');
+    txt('NIVEL '+lvl,W/2,172,9,'#9ad');
+    if(bl&&fr-overAt>40)txt('ENTER O TOCA PARA REINTENTAR',W/2,196,8,'#6df08a');
+  }
+}
+
+/* ---- Bucle principal con paso fijo ---- */
+let last=0,acc=0;
+function loop(t){
+  acc+=Math.min(100,t-last);last=t;
+  while(acc>=16.67){step();acc-=16.67}
+  draw();requestAnimationFrame(loop);
+}
+/* ---- Escalado responsive manteniendo proporción ---- */
+function fit(){
+  if('ontouchstart' in window)$('pad').style.display='flex';
+  const pd=$('pad'),ph=pd.offsetHeight?pd.offsetHeight+10:0;
+  const s=Math.max(.5,Math.min((innerWidth-12)/W,(innerHeight-ph-34)/H));
+  cv.style.width=(W*s)+'px';cv.style.height=(H*s)+'px';
+}
+addEventListener('resize',fit);fit();
+requestAnimationFrame(t=>{last=t;loop(t)});
+</script>
+</body>
+</html>

@@ -23,7 +23,7 @@ LAST = ROOT / ".last_game.json"
 TZ = ZoneInfo("Europe/Madrid")
 SITE_URL = (os.environ.get("SITE_URL") or "https://jovial-squirrel-ceb299.netlify.app").rstrip("/")
 TO_EMAIL = os.environ.get("TO_EMAIL") or "jose_luis_asensio@yahoo.es"
-MODELS = [m.strip() for m in (os.environ.get("GEMINI_MODELS") or "gemini-2.5-flash,gemini-2.5-flash-lite").split(",") if m.strip()]
+MODELS = [m.strip() for m in (os.environ.get("GEMINI_MODELS") or "gemini-3.5-flash,gemini-3.5-flash-lite").split(",") if m.strip()]
 MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 
 # Mecánicas clásicas: el agente usa una distinta cada semana y no repite ninguna.

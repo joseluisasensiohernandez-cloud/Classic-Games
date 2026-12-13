@@ -23,6 +23,14 @@
       "description": "Empuja los núcleos de energía hasta los reactores antes de que se agote el tiempo en esta aventura retro.",
       "idea": "empujar cajas hasta los objetivos en niveles cortos (tipo Sokoban)",
       "date": "2026-12-13"
+    },
+    {
+      "slug": "frenesi-frutal-retro",
+      "title": "Frenesí Frutal Retro",
+      "emoji": "🧺",
+      "description": "¡Atrapa las frutas que caen con tu cesta y esquiva las peligrosas bombas en este clásico arcade!",
+      "idea": "atrapar frutas que caen con una cesta esquivando bombas",
+      "date": "2026-12-13"
     }
   ]
 }

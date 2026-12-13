@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Frenesí Frutal Retro</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    body {
+      background-color: #04040c;
+      color: #fff;
+      font-family: 'Courier New', Courier, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #game-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle, #0d1025 0%, #04040c 100%);
+    }
+    canvas {
+      background-color: #0a0c16;
+      box-shadow: 0 0 30px rgba(0, 255, 200, 0.15), 0 0 10px rgba(0, 0, 0, 0.8);
+      border: 2px solid #1f294d;
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 400 / 600;
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body><a data-back href="../../" style="position:fixed;top:max(6px,env(safe-area-inset-top));left:8px;z-index:99;font:bold 11px monospace;color:#ffe14d;background:#000b;padding:5px 9px;border:1px solid #ffe14d;border-radius:8px;text-decoration:none;opacity:.75">← JUEGOS</a>
+  <div id="game-container">
+    <canvas id="canvas" width="400" height="600"></canvas>
+  </div>
+
+  <script>
+    const CANVAS_WIDTH = 400;
+    const CANVAS_HEIGHT = 600;
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    // Web Audio API Context
+    let audioCtx = null;
+
+    function initAudio() {
+      if (!audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext) {
+          audioCtx = new AudioContext();
+        }
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function playSound(type) {
+      if (!audioCtx) return;
+      try {
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === 'catch') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(400, now);
+          osc.frequency.exponentialRampToValueAtTime(800, now + 0.08);
+          gain.gain.setValueAtTime(0.2, now);
+          gain.gain.linearRampToValueAtTime(0.01, now + 0.08);
+          osc.start(now);
+          osc.stop(now + 0.08);
+        } else if (type === 'star') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(523.25, now);
+          osc.frequency.setValueAtTime(659.25, now + 0.06);
+          osc.frequency.setValueAtTime(783.99, now + 0.12);
+          gain.gain.setValueAtTime(0.25, now);
+          gain.gain.linearRampToValueAtTime(0.01, now + 0.2);
+          osc.start(now);
+          osc.stop(now + 0.2);
+        } else if (type === 'bomb') {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(150, now);
+          osc.frequency.linearRampToValueAtTime(40, now + 0.25);
+          gain.gain.setValueAtTime(0.4, now);
+          gain.gain.linearRampToValueAtTime(0.01, now + 0.25);
+          osc.start(now);
+          osc.stop(now + 0.25);
+        } else if (type === 'start') {
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(330, now);
+          osc.frequency.setValueAtTime(440, now + 0.1);
+          osc.frequency.setValueAtTime(554.37, now + 0.2);
+          gain.gain.setValueAtTime(0.15, now);
+          gain.gain.linearRampToValueAtTime(0.01, now + 0.3);
+          osc.start(now);
+          osc.stop(now + 0.3);
+        } else if (type === 'gameover') {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(300, now);
+          osc.frequency.linearRampToValueAtTime(100, now + 0.5);
+          gain.gain.setValueAtTime(0.3, now);
+          gain.gain.linearRampToValueAtTime(0.01, now + 0.5);
+          osc.start(now);
+          osc.stop(now + 0.5);
+        }
+      } catch (e) {}
+    }
+
+    // High Score from LocalStorage
+    let highScore = 0;
+    try {
+      highScore = parseInt(localStorage.getItem('frenesi_frutal_hs') || '0', 10);
+    } catch (e) {
+      highScore = 0;
+    }
+
+    function saveHighScore(score) {
+      if (score > highScore) {
+        highScore = score;
+        try {
+          localStorage.setItem('frenesi_frutal_hs', highScore.toString());
+        } catch (e) {}
+      }
+    }
+
+    // Game Variables
+    let state = 'START'; // START, PLAYING, GAMEOVER
+    let score = 0;
+    let lives = 3;
+    let frameCount = 0;
+    let shakeTimer = 0;
+
+    // Player Basket
+    const player = {
+      x: CANVAS_WIDTH / 2,
+      y: 530,
+      width: 70,
+      height: 24,
+      speed: 7,
+      targetX: CANVAS_WIDTH / 2
+    };
+
+    // Input States
+    const keys = { left: false, right: false };
+    let isTouching = false;
+
+    // Items and Particles
+    let items = [];
+    let particles = [];
+    let starsBackground = [];
+
+    // Initialize Background Stars
+    for (let i = 0; i < 40; i++) {
+      starsBackground.push({
+        x: Math.random() * CANVAS_WIDTH,
+        y: Math.random() * CANVAS_HEIGHT,
+        size: Math.random() * 2 + 1,
+        speed: Math.random() * 0.5 + 0.2
+      });
+    }
+
+    // Event Listeners
+    window.addEventListener('keydown', (e) => {
+      initAudio();
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (state === 'START' || state === 'GAMEOVER') startGame();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+    });
+
+    function handleTouch(e) {
+      initAudio();
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const touch = e.touches[0] || e.changedTouches[0];
+      if (touch) {
+        const clientX = touch.clientX - rect.left;
+        const canvasScaledX = clientX * (CANVAS_WIDTH / rect.width);
+        player.targetX = Math.max(player.width / 2, Math.min(CANVAS_WIDTH - player.width / 2, canvasScaledX));
+        isTouching = true;
+
+        if (state === 'START' || state === 'GAMEOVER') {
+          startGame();
+        }
+      }
+    }
+
+    canvas.addEventListener('touchstart', handleTouch, { passive: false });
+    canvas.addEventListener('touchmove', handleTouch, { passive: false });
+    canvas.addEventListener('touchend', () => { isTouching = false; });
+
+    function startGame() {
+      state = 'PLAYING';
+      score = 0;
+      lives = 3;
+      items = [];
+      particles = [];
+      frameCount = 0;
+      player.x = CANVAS_WIDTH / 2;
+      player.targetX = CANVAS_WIDTH / 2;
+      playSound('start');
+    }
+
+    function createExplosion(x, y, color, count = 12) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = Math.random() * 4 + 1;
+        particles.push({
+          x: x,
+          y: y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          color: color,
+          size: Math.random() * 4 + 2,
+          life: 1.0,
+          decay: Math.random() * 0.05 + 0.03
+        });
+      }
+    }
+
+    function spawnItem() {
+      // Difficulty Scaling
+      const difficulty = Math.min(score / 300, 1.0);
+      const bombChance = 0.20 + difficulty * 0.25; // 20% to 45%
+      const baseSpeed = 2.5 + difficulty * 3.5 + Math.random() * 1.0;
+
+      const isBomb = Math.random() < bombChance;
+      let type = 'bomb';
+
+      if (!isBomb) {
+        const rand = Math.random();
+        if (rand < 0.45) type = 'apple';
+        else if (rand < 0.75) type = 'banana';
+        else if (rand < 0.90) type = 'watermelon';
+        else type = 'star';
+      }
+
+      items.push({
+        x: Math.random() * (CANVAS_WIDTH - 40) + 20,
+        y: -25,
+        radius: 14,
+        type: type,
+        speed: baseSpeed,
+        rotation: 0,
+        rotSpeed: (Math.random() - 0.5) * 0.08
+      });
+    }
+
+    function update(dt) {
+      // Background Stars Update
+      starsBackground.forEach(star => {
+        star.y += star.speed;
+        if (star.y > CANVAS_HEIGHT) star.y = 0;
+      });
+
+      if (shakeTimer > 0) shakeTimer--;
+
+      if (state !== 'PLAYING') return;
+
+      frameCount++;
+
+      // Controls Movement
+      if (keys.left) player.x -= player.speed;
+      if (keys.right) player.x += player.speed;
+
+      if (isTouching) {
+        player.x += (player.targetX - player.x) * 0.25;
+      }
+
+      // Keep Player in Canvas
+      player.x = Math.max(player.width / 2, Math.min(CANVAS_WIDTH - player.width / 2, player.x));
+
+      // Spawn items progressively
+      const spawnRate = Math.max(20, Math.floor(55 - score / 15));
+      if (frameCount % spawnRate === 0) {
+        spawnItem();
+      }
+
+      // Update Items
+      for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i];
+        item.y += item.speed;
+        item.rotation += item.rotSpeed;
+
+        // Collision Check with Player Basket
+        const basketTop = player.y - player.height / 2;
+        const basketLeft = player.x - player.width / 2;
+        const basketRight = player.x + player.width / 2;
+
+        if (
+          item.y + item.radius >= basketTop &&
+          item.y - item.radius <= player.y + player.height / 2 &&
+          item.x >= basketLeft - 5 &&
+          item.x <= basketRight + 5
+        ) {
+          // Hit logic
+          if (item.type === 'bomb') {
+            lives--;
+            shakeTimer = 15;
+            createExplosion(item.x, item.y, '#ff3300', 20);
+            createExplosion(item.x, item.y, '#ffaa00', 10);
+            playSound('bomb');
+
+            if (lives <= 0) {
+              state = 'GAMEOVER';
+              saveHighScore(score);
+              playSound('gameover');
+            }
+          } else {
+            let pts = 10;
+            let color = '#ff4444';
+
+            if (item.type === 'banana') { pts = 20; color = '#ffee33'; }
+            else if (item.type === 'watermelon') { pts = 35; color = '#22cc55'; }
+            else if (item.type === 'star') { pts = 60; color = '#ff00ff'; playSound('star'); }
+            
+            if (item.type !== 'star') playSound('catch');
+
+            score += pts;
+            createExplosion(item.x, item.y, color, 12);
+          }
+
+          items.splice(i, 1);
+          continue;
+        }
+
+        // Missed item off-screen
+        if (item.y > CANVAS_HEIGHT + 30) {
+          items.splice(i, 1);
+        }
+      }
+
+      // Update Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= p.decay;
+        if (p.life <= 0) {
+          particles.splice(i, 1);
+        }
+      }
+    }
+
+    // Rendering Helpers
+    function drawBasket(x, y, w, h) {
+      ctx.save();
+      ctx.translate(x, y);
+
+      // Basket Glow
+      ctx.shadowColor = '#00ffcc';
+      ctx.shadowBlur = 8;
+
+      // Basket Base Outer (Trapezoid)
+      ctx.fillStyle = '#8b4513';
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -h / 2);
+      ctx.lineTo(w / 2, -h / 2);
+      ctx.lineTo(w / 2 - 6, h / 2);
+      ctx.lineTo(-w / 2 + 6, h / 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Basket Rim
+      ctx.fillStyle = '#00ffcc';
+      ctx.fillRect(-w / 2 - 2, -h / 2 - 3, w + 4, 6);
+
+      // Woven pattern lines
+      ctx.strokeStyle = '#d2691e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-w / 4, -h / 2); ctx.lineTo(-w / 4 + 2, h / 2);
+      ctx.moveTo(0, -h / 2); ctx.lineTo(0, h / 2);
+      ctx.moveTo(w / 4, -h / 2); ctx.lineTo(w / 4 - 2, h / 2);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function drawItem(item) {
+      ctx.save();
+      ctx.translate(item.x, item.y);
+      ctx.rotate(item.rotation);
+
+      if (item.type === 'apple') {
+        // Red Apple
+        ctx.fillStyle = '#ff3344';
+        ctx.beginPath();
+        ctx.arc(0, 2, 13, 0, Math.PI * 2);
+        ctx.fill();
+        // Leaf
+        ctx.fillStyle = '#22cc55';
+        ctx.beginPath();
+        ctx.ellipse(3, -11, 5, 2.5, Math.PI / 4, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (item.type === 'banana') {
+        // Yellow Banana Crescent
+        ctx.fillStyle = '#ffdd00';
+        ctx.beginPath();
+        ctx.arc(0, 0, 14, 0.2, Math.PI * 0.9);
+        ctx.arc(4, -4, 12, Math.PI * 0.9, 0.2, true);
+        ctx.fill();
+      } else if (item.type === 'watermelon') {
+        // Watermelon Slice
+        ctx.fillStyle = '#22aa44';
+        ctx.beginPath();
+        ctx.arc(0, 0, 14, 0, Math.PI);
+        ctx.fill();
+        ctx.fillStyle = '#ff2255';
+        ctx.beginPath();
+        ctx.arc(0, 0, 11, 0, Math.PI);
+        ctx.fill();
+        // Seeds
+        ctx.fillStyle = '#000';
+        ctx.fillRect(-4, 4, 2, 2);
+        ctx.fillRect(3, 5, 2, 2);
+      } else if (item.type === 'star') {
+        // Golden/Purple Star
+        ctx.fillStyle = '#ff00ff';
+        ctx.shadowColor = '#ff00ff';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        for (let i = 0; i < 5; i++) {
+          ctx.lineTo(Math.cos((18 + i * 72) * Math.PI / 180) * 14, -Math.sin((18 + i * 72) * Math.PI / 180) * 14);
+          ctx.lineTo(Math.cos((54 + i * 72) * Math.PI / 180) * 6, -Math.sin((54 + i * 72) * Math.PI / 180) * 6);
+        }
+        ctx.closePath();
+        ctx.fill();
+      } else if (item.type === 'bomb') {
+        // Bomb Body
+        ctx.fillStyle = '#111';
+        ctx.shadowColor = '#ff3300';
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.arc(0, 3, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#444';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Highlight
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(-4, -2, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Fuse & Sparkle
+        ctx.strokeStyle = '#ffaa00';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.quadraticCurveTo(6, -16, 8, -18);
+        ctx.stroke();
+
+        // Animated Fuse Spark
+        ctx.fillStyle = (frameCount % 6 < 3) ? '#ffff00' : '#ff2200';
+        ctx.beginPath();
+        ctx.arc(8, -18, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function render() {
+      ctx.save();
+
+      // Screen Shake
+      if (shakeTimer > 0) {
+        const dx = (Math.random() - 0.5) * 8;
+        const dy = (Math.random() - 0.5) * 8;
+        ctx.translate(dx, dy);
+      }
+
+      // Background Clear
+      ctx.fillStyle = '#0a0c16';
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      // Draw Retro Grid Lines
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < CANVAS_WIDTH; x += 40) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, CANVAS_HEIGHT); ctx.stroke();
+      }
+      for (let y = 0; y < CANVAS_HEIGHT; y += 40) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(CANVAS_WIDTH, y); ctx.stroke();
+      }
+
+      // Draw Stars
+      ctx.fillStyle = '#ffffff';
+      starsBackground.forEach(star => {
+        ctx.globalAlpha = 0.3 + Math.sin(frameCount * 0.05 + star.x) * 0.3;
+        ctx.fillRect(star.x, star.y, star.size, star.size);
+      });
+      ctx.globalAlpha = 1.0;
+
+      // Draw Particles
+      particles.forEach(p => {
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = p.life;
+        ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      });
+      ctx.globalAlpha = 1.0;
+
+      // Draw Falling Items
+      items.forEach(drawItem);
+
+      // Draw Player Basket
+      drawBasket(player.x, player.y, player.width, player.height);
+
+      // UI Text Formatting
+      ctx.fillStyle = '#00ffcc';
+      ctx.font = 'bold 14px "Courier New", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`PUNTOS: ${score}`, 15, 30);
+
+      ctx.textAlign = 'right';
+      ctx.fillText(`RÉCORD: ${Math.max(score, highScore)}`, CANVAS_WIDTH - 15, 30);
+
+      // Draw Lives (Hearts)
+      ctx.textAlign = 'center';
+      let heartsText = '';
+      for (let i = 0; i < lives; i++) heartsText += '♥ ';
+      ctx.fillStyle = '#ff3366';
+      ctx.font = 'bold 18px "Courier New", monospace';
+      ctx.fillText(heartsText, CANVAS_WIDTH / 2, 30);
+
+      // Screens (Start / GameOver)
+      if (state === 'START') {
+        ctx.fillStyle = 'rgba(10, 12, 22, 0.85)';
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+        ctx.fillStyle = '#00ffcc';
+        ctx.font = 'bold 24px "Courier New", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('FRENESÍ FRUTAL', CANVAS_WIDTH / 2, 180);
+
+        ctx.fillStyle = '#ffdd00';
+        ctx.font = '14px "Courier New", monospace';
+        ctx.fillText('¡Atrapa las frutas!', CANVAS_WIDTH / 2, 230);
+        ctx.fillStyle = '#ff3355';
+        ctx.fillText('¡Esquiva las bombas!', CANVAS_WIDTH / 2, 255);
+
+        // Control Instructions
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '12px "Courier New", monospace';
+        ctx.fillText('Teclado: Flechas / A-D', CANVAS_WIDTH / 2, 330);
+        ctx.fillText('Móvil: Toca y arrastra la cesta', CANVAS_WIDTH / 2, 355);
+
+        ctx.fillStyle = (Math.floor(frameCount / 30) % 2 === 0) ? '#00ffcc' : '#ffffff';
+        ctx.font = 'bold 13px "Courier New", monospace';
+        ctx.fillText('PRESIONA ENTER O TOCA PARA JUGAR', CANVAS_WIDTH / 2, 440);
+      } else if (state === 'GAMEOVER') {
+        ctx.fillStyle = 'rgba(10, 12, 22, 0.85)';
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+        ctx.fillStyle = '#ff3355';
+        ctx.font = 'bold 28px "Courier New", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('¡GAME OVER!', CANVAS_WIDTH / 2, 200);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '16px "Courier New", monospace';
+        ctx.fillText(`PUNTUACIÓN FINAL: ${score}`, CANVAS_WIDTH / 2, 260);
+
+        if (score >= highScore && score > 0) {
+          ctx.fillStyle = '#ffdd00';
+          ctx.fillText('¡NUEVO RÉRCOD!', CANVAS_WIDTH / 2, 295);
+        } else {
+          ctx.fillStyle = '#aaaaaa';
+          ctx.fillText(`RÉCORD ACTUAL: ${highScore}`, CANVAS_WIDTH / 2, 295);
+        }
+
+        ctx.fillStyle = (Math.floor(frameCount / 30) % 2 === 0) ? '#00ffcc' : '#ffffff';
+        ctx.font = 'bold 13px "Courier New", monospace';
+        ctx.fillText('PRESIONA ENTER O TOCA PARA REINICIAR', CANVAS_WIDTH / 2, 400);
+      }
+
+      ctx.restore();
+    }
+
+    // Main Game Loop with Fixed Time Step
+    let lastTime = performance.now();
+    function loop(now) {
+      const dt = Math.min((now - lastTime) / 1000, 0.1);
+      lastTime = now;
+
+      update(dt);
+      render();
+
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

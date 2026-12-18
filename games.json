@@ -31,6 +31,14 @@
       "description": "¡Atrapa las frutas que caen con tu cesta y esquiva las peligrosas bombas en este clásico arcade!",
       "idea": "atrapar frutas que caen con una cesta esquivando bombas",
       "date": "2026-12-13"
+    },
+    {
+      "slug": "zombiarena-84",
+      "title": "ZombiArena 84",
+      "emoji": "🧟",
+      "description": "Sobrevive a hordas de zombis retro en una arena neón. ¡Muévete, dispara y rompe el récord!",
+      "idea": "matar zombis en una arena vista desde arriba moviéndose y disparando",
+      "date": "2026-12-18"
     }
   ]
 }
